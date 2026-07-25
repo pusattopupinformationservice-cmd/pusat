@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+<meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Admin Panel — PusatTopUp</title>
+<link rel="stylesheet" href="assets/app.css"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/bcryptjs/2.4.3/bcrypt.min.js"></script>
+</head>
+<body>
+<div id="root"></div>
+<script src="assets/store.js"></script>
+<script src="assets/ui.js"></script>
+<script>
+document.documentElement.classList.add('dark');
+const bcrypt = window.dcodeIO ? window.dcodeIO.bcrypt : window.bcrypt;
+const root = document.getElementById('root');
+
+function renderGate(){
+  root.innerHTML = `
+    <div class="gate">
+      <div class="card">
+        <div style="text-align:center; margin-bottom:18px;">
+          <div class="logo-mark" style="margin:0 auto 10px; width:44px; height:44px; font-size:18px;">P</div>
+          <h2 class="font-display" style="margin:0; font-size:19px;">Admin Panel</h2>
+          <p style="color:var(--muted); font-size:12.5px;">Halaman ini khusus untuk tim internal PusatTopUp.</p>
+        </div>
+        <div style="margin-bottom:12px;"><label class="label">Username</label><input class="input" id="gUser"/></div>
+        <div style="margin-bottom:12px;"><label class="label">Password</label><input class="input" type="password" id="gPass"/></div>
+        <button class="btn btn-brand" style="width:100%;" id="gLogin">Masuk</button>
+        <p style="text-align:center; color:var(--muted); font-size:11.5px; margin-top:12px;">Demo: admin / 123445</p>
+        <p id="gErr" style="color:#f87171; font-size:12.5px; text-align:center; margin-top:8px;"></p>
+      </div>
+    </div>`;
+  root.querySelector('#gLogin').onclick = () => {
+    const u = root.querySelector('#gUser').value.trim();
+    const p = root.querySelector('#gPass').value;
+    const db = getDB();
+    const found = db.admins.find(a=>a.username===u);
+    let ok = false;
+    if(found){
+      if(found.password && found.password.startsWith('$2')){
+        ok = bcrypt.compareSync(p, found.password);
+      } else {
+        // akun lama (belum di-hash) — cocokkan teks polos, lalu migrasi ke hash bcrypt asli
+        ok = (found.password === p);
+        if(ok) updateDB(d=>{ const t=d.admins.find(x=>x.id===found.id); t.password = bcrypt.hashSync(p, 10); });
+      }
+    }
+    if(ok){
+      updateDB(d=> d.session.admin = found);
+      logActivity(found.username + ' login ke Admin Panel');
+      renderShell();
+    } else {
+      root.querySelector('#gErr').textContent = 'Username atau password salah.';
+    }
+  };
+}
+
+function currentAdmin(){ return getDB().session.admin; }
+
+const MENUS = [
+  ['dashboard','📊','Dashboard'],
+  ['robux-produk','💎','Nominal Robux'],
+  ['robux-metode','🔑','Metode Top Up Robux'],
+  ['gamepass-game','🎮','Game (Gamepass)'],
+  ['gamepass-produk','🎟️','Produk Gamepass'],
+  ['item-game','🎮','Game (Item)'],
+  ['item-produk','🎒','Produk Item'],
+  ['kategori','🗂️','Kategori Beranda'],
+  ['hero','🖼️','Hero Section'],
+  ['popup','📢','Popup'],
+  ['referral','🔗','Referral'],
+  ['voucher','🏷️','Voucher'],
+  ['pesanan','🧾','Pesanan'],
+  ['faq','❓','FAQ'],
+  ['kontak','☎️','Kontak'],
+  ['notifikasi','🔔','Notifikasi (Email/WA)'],
+  ['akun','👤','Admin & Role'],
+  ['payment','💳','Payment Gateway'],
+  ['settings','⚙️','Pengaturan Website'],
+  ['log','📜','Activity Log'],
+];
+let currentMenu = 'dashboard';
+
+function renderShell(){
+  const admin = currentAdmin();
+  root.innerHTML = `
+    <div class="admin-shell">
+      <aside class="admin-side">
+        <div class="brand font-display">PusatTopUp<div style="font-size:11px; color:var(--muted); font-weight:500; margin-top:2px;">Admin · ${escapeHtml(admin.role)}</div></div>
+        <nav id="sideNav">
+          ${MENUS.map(([id,icon,label])=>`<button class="menu-item ${id===currentMenu?'active':''}" data-menu="${id}">${icon} ${label}</button>`).join('')}
+        </nav>
+        <div style="padding:14px;">
+          <a href="index.html" class="btn btn-ghost" style="width:100%; margin-bottom:8px;">← Kembali ke Situs</a>
+          <button class="btn btn-ghost" style="width:100%;" id="logoutBtn">Keluar</button>
+        </div>
+      </aside>
+      <main class="admin-main">
+        <select id="mobileNav" class="input" style="display:none; margin-bottom:16px;">
+          ${MENUS.map(([id,icon,label])=>`<option value="${id}" ${id===currentMenu?'selected':''}>${icon} ${label}</option>`).join('')}
+        </select>
+        <div id="menuContent"></div>
+      </main>
+    </div>
+    <style>@media (max-width:860px){ .admin-side{display:none;} #mobileNav{display:block !important;} }</style>`;
+  qsa('[data-menu]').forEach(b=> b.onclick = () => { currentMenu = b.dataset.menu; renderShell(); });
+  root.querySelector('#mobileNav').onchange = (e) => { currentMenu = e.target.value; renderShell(); };
+  root.querySelector('#logoutBtn').onclick = () => { if(paymentPollInterval){ clearInterval(paymentPollInterval); paymentPollInterval=null; } updateDB(d=> d.session.admin=null); renderGate(); };
+  renderMenuContent(root.querySelector('#menuContent'));
+}
+
+function renderMenuContent(mount){
+  if(currentMenu!=='payment' && paymentPollInterval){ clearInterval(paymentPollInterval); paymentPollInterval = null; }
+  const db = getDB();
+  if(currentMenu==='dashboard') return renderDashboard(mount);
+  if(currentMenu==='robux-produk') return adminCrud(mount,{ title:'Nominal Robux', getList:d=>d.robux, setList:(d,v)=>d.robux=v,
+    fields:[ {key:'image',label:'Gambar',type:'image'}, {key:'name',label:'Nama',type:'text'}, {key:'price',label:'Harga',type:'number'},
+      {key:'label',label:'Label',type:'select',options:['','Promo','Best Seller','Hot']}, {key:'order',label:'Urutan',type:'number'}, {key:'active',label:'Aktif',type:'checkbox'},
+      {key:'description',label:'Deskripsi',type:'textarea',hideInTable:true}, {key:'panduan',label:'Panduan Pembelian',type:'textarea',hideInTable:true},
+      {key:'minPembelian',label:'Minimal Pembelian',type:'number',hideInTable:true}, {key:'estimasi',label:'Estimasi Pengiriman',type:'text',hideInTable:true},
+      {key:'purchaseLink',label:'Link Beli Langsung di Roblox (opsional)',type:'text',hideInTable:true} ] });
+  if(currentMenu==='robux-metode') return renderRobuxMetode(mount);
+  if(currentMenu==='gamepass-game') return adminCrud(mount,{ title:'Game (Gamepass)', getList:d=>d.gamepassGames, setList:(d,v)=>d.gamepassGames=v,
+    fields:[ {key:'image',label:'Foto Judul Game',type:'image'}, {key:'name',label:'Nama Game',type:'text'}, {key:'order',label:'Urutan',type:'number'}, {key:'active',label:'Aktif',type:'checkbox'} ] });
+  if(currentMenu==='gamepass-produk') return adminCrud(mount,{ title:'Produk Gamepass', getList:d=>d.gamepass, setList:(d,v)=>d.gamepass=v,
+    fields:[ {key:'image',label:'Gambar',type:'image'}, {key:'name',label:'Nama',type:'text'},
+      {key:'gameId',label:'Game',type:'select-ref',refOptions:()=>getDB().gamepassGames.map(g=>({value:g.id,label:g.name}))},
+      {key:'price',label:'Harga',type:'number'}, {key:'label',label:'Label',type:'select',options:['','Promo','Best Seller','Hot']},
+      {key:'order',label:'Urutan',type:'number'}, {key:'active',label:'Aktif',type:'checkbox'},
+      {key:'description',label:'Deskripsi',type:'textarea',hideInTable:true}, {key:'panduan',label:'Panduan Pembelian',type:'textarea',hideInTable:true},
+      {key:'minPembelian',label:'Minimal Pembelian',type:'number',hideInTable:true}, {key:'estimasi',label:'Estimasi Pengiriman',type:'text',hideInTable:true},
+      {key:'purchaseLink',label:'Link Beli Langsung di Roblox (opsional)',type:'text',hideInTable:true} ] });
+  if(currentMenu==='item-game') return adminCrud(mount,{ title:'Game (Item)', getList:d=>d.itemGames, setList:(d,v)=>d.itemGames=v,
+    fields:[ {key:'image',label:'Foto Judul Game',type:'image'}, {key:'name',label:'Nama Game',type:'text'}, {key:'order',label:'Urutan',type:'number'}, {key:'active',label:'Aktif',type:'checkbox'} ] });
+  if(currentMenu==='item-produk') return adminCrud(mount,{ title:'Produk Item', getList:d=>d.item, setList:(d,v)=>d.item=v,
+    fields:[ {key:'image',label:'Gambar',type:'image'}, {key:'name',label:'Nama',type:'text'},
+      {key:'gameId',label:'Game',type:'select-ref',refOptions:()=>getDB().itemGames.map(g=>({value:g.id,label:g.name}))},
+      {key:'price',label:'Harga',type:'number'}, {key:'label',label:'Label',type:'select',options:['','Promo','Best Seller','Hot']},
+      {key:'order',label:'Urutan',type:'number'}, {key:'active',label:'Aktif',type:'checkbox'},
+      {key:'description',label:'Deskripsi',type:'textarea',hideInTable:true}, {key:'panduan',label:'Panduan Pembelian',type:'textarea',hideInTable:true},
+      {key:'minPembelian',label:'Minimal Pembelian',type:'number',hideInTable:true}, {key:'estimasi',label:'Estimasi Pengiriman',type:'text',hideInTable:true},
+      {key:'purchaseLink',label:'Link Beli Langsung di Roblox (opsional)',type:'text',hideInTable:true} ] });
+  if(currentMenu==='kategori') return adminCrud(mount,{ title:'Kategori Beranda', getList:d=>d.categories, setList:(d,v)=>d.categories=v,
+    fields:[ {key:'image',label:'Gambar',type:'image'}, {key:'name',label:'Nama',type:'text'}, {key:'link',label:'Link Tujuan',type:'text'}, {key:'order',label:'Urutan',type:'number'}, {key:'active',label:'Aktif',type:'checkbox'} ] });
+  if(currentMenu==='hero') return renderHeroForm(mount);
+  if(currentMenu==='popup') return renderPopupForm(mount);
+  if(currentMenu==='referral') return adminCrud(mount,{ title:'Kode Referral', getList:d=>d.referrals, setList:(d,v)=>d.referrals=v,
+    fields:[ {key:'code',label:'Kode',type:'text'}, {key:'discount',label:'Diskon (%)',type:'number'}, {key:'expired',label:'Masa Berlaku',type:'text'}, {key:'uses',label:'Statistik Penggunaan',type:'number'}, {key:'active',label:'Aktif',type:'checkbox'} ] });
+  if(currentMenu==='voucher') return adminCrud(mount,{ title:'Voucher Diskon', getList:d=>d.vouchers, setList:(d,v)=>d.vouchers=v,
+    fields:[ {key:'code',label:'Kode',type:'text'}, {key:'discount',label:'Nilai Diskon',type:'number'}, {key:'type',label:'Tipe',type:'select',options:['%','Rp']}, {key:'expired',label:'Expired Date',type:'text'}, {key:'active',label:'Aktif',type:'checkbox'} ] });
+  if(currentMenu==='pesanan') return renderPesanan(mount);
+  if(currentMenu==='faq') return adminCrud(mount,{ title:'FAQ', getList:d=>d.faqs, setList:(d,v)=>d.faqs=v,
+    fields:[ {key:'q',label:'Pertanyaan',type:'text'}, {key:'a',label:'Jawaban',type:'textarea'} ] });
+  if(currentMenu==='kontak') return renderKontakForm(mount);
+  if(currentMenu==='notifikasi') return renderNotifForm(mount);
+  if(currentMenu==='akun') return renderAkun(mount);
+  if(currentMenu==='payment') return renderPayment(mount);
+  if(currentMenu==='settings') return renderSettings(mount);
+  if(currentMenu==='log') return renderLog(mount);
+}
+
+function renderDashboard(mount){
+  const db = getDB();
+  const totalRevenue = db.orders.filter(o=>o.status==='Berhasil').reduce((a,o)=>a+o.price,0);
+  const totalOrders = db.orders.length;
+  const successRate = totalOrders ? Math.round(db.orders.filter(o=>o.status==='Berhasil').length/totalOrders*100) : 0;
+  const allProducts = [...db.robux, ...db.gamepass, ...db.item];
+  const weekly = [40,65,50,80,55,90,70];
+  const days = ['Sen','Sel','Rab','Kam','Jum','Sab','Min'];
+  mount.innerHTML = `
+    <div class="card" style="padding:14px 18px; margin-bottom:20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; border-color:var(--brand);">
+      <div style="font-size:13px;">🔗 <b>Webhook Sociabuzz</b> sudah siap — cek <b>URL</b> & <b>Token</b> di menu Payment Gateway untuk hubungkan pembayaran otomatis.</div>
+      <button class="btn btn-brand" id="goPayment" style="font-size:12.5px;">Buka Payment Gateway</button>
+    </div>
+    <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:14px; margin-bottom:24px;">
+      <div class="admin-stat"><div style="font-size:12px; color:var(--muted);">Total Transaksi</div><div class="v">${totalOrders}</div></div>
+      <div class="admin-stat"><div style="font-size:12px; color:var(--muted);">Pendapatan</div><div class="v">${rupiah(totalRevenue)}</div></div>
+      <div class="admin-stat"><div style="font-size:12px; color:var(--muted);">Tingkat Sukses</div><div class="v">${successRate}%</div></div>
+      <div class="admin-stat"><div style="font-size:12px; color:var(--muted);">Produk Aktif</div><div class="v">${allProducts.filter(p=>p.active).length}</div></div>
+    </div>
+    <div style="display:grid; grid-template-columns:2fr 1fr; gap:14px;" id="dashGrid">
+      <div class="card" style="padding:18px;">
+        <h4 style="margin:0 0 14px;">Grafik Penjualan (7 hari)</h4>
+        <div style="display:flex; align-items:end; gap:10px; height:140px;">
+          ${weekly.map((v,i)=>`<div style="flex:1; display:flex; flex-direction:column; align-items:center; gap:6px;">
+            <div style="width:100%; height:${v}px; background:var(--brand); border-radius:6px 6px 0 0;"></div>
+            <span style="font-size:10px; color:var(--muted);">${days[i]}</span></div>`).join('')}
+        </div>
+      </div>
+      <div class="card" style="padding:18px;">
+        <h4 style="margin:0 0 14px;">Produk Terlaris</h4>
+        ${allProducts.slice(0,5).map((p,i)=>`<div style="display:flex; justify-content:space-between; font-size:13px; margin-bottom:10px;"><span>${i+1}. ${escapeHtml(p.name)}</span><b style="color:var(--brand);">${rupiah(p.price)}</b></div>`).join('')}
+      </div>
+    </div>
+    <style>@media(max-width:760px){ #dashGrid{grid-template-columns:1fr !important;} }</style>`;
+  mount.querySelector('#goPayment').onclick = () => { currentMenu = 'payment'; renderShell(); };
+}
+
+function renderRobuxMetode(mount){
+  function draw(){
+    const db = getDB();
+    mount.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
+        <h3 class="font-display" style="margin:0; font-size:17px;">Metode Top Up Robux</h3>
+        <button class="btn btn-brand" id="addMethod">+ Tambah Metode</button>
+      </div>
+      <div style="display:flex; flex-direction:column; gap:14px;">
+        ${db.robuxMethods.sort((a,b)=>a.order-b.order).map(m=>`
+          <div class="card" style="padding:16px;" data-method="${m.id}">
+            <div style="display:flex; gap:14px; align-items:center; flex-wrap:wrap; margin-bottom:12px;">
+              <div class="img-upload"><img src="${m.image}" style="width:48px;height:48px;"/><input type="file" accept="image/*" data-mimg="${m.id}"/></div>
+              <input class="input" style="max-width:220px;" data-mname="${m.id}" value="${escapeHtml(m.name)}"/>
+              <button class="toggle ${m.active?'on':''}" data-mactive="${m.id}"><span class="dot"></span></button>
+              <span style="font-size:12px; color:var(--muted);">Aktif</span>
+              <button class="btn btn-ghost" data-mdel="${m.id}" style="margin-left:auto; color:#f87171;">Hapus Metode</button>
+            </div>
+            <label class="label">Catatan / Info Metode</label>
+            <textarea class="input" rows="2" data-mnote="${m.id}" style="margin-bottom:12px;">${escapeHtml(m.note||'')}</textarea>
+            <label class="label">Form Fields yang Perlu Diisi User</label>
+            <div data-mfields="${m.id}" style="display:flex; flex-direction:column; gap:8px; margin-bottom:8px;">
+              ${(m.fields||[]).map((f,fi)=>`
+                <div style="display:flex; gap:8px; align-items:center;" data-frow="${fi}">
+                  <input class="input" placeholder="Label field" style="flex:1;" data-flabel value="${escapeHtml(f.label)}"/>
+                  <input class="input" placeholder="Placeholder" style="flex:1;" data-fplaceholder value="${escapeHtml(f.placeholder||'')}"/>
+                  <button class="btn btn-ghost" data-fdel style="color:#f87171;">✕</button>
+                </div>`).join('')}
+            </div>
+            <button class="btn btn-ghost" data-faddfield="${m.id}" style="font-size:12px;">+ Tambah Field</button>
+            <button class="btn btn-brand" data-msave="${m.id}" style="margin-left:8px; font-size:12px;">Simpan Metode</button>
+          </div>`).join('')}
+      </div>`;
+    qsa('[data-mimg]').forEach(inp=> inp.onchange = async () => {
+      if(inp.files[0]){ const url = await fileToDataURL(inp.files[0]); updateDB(d=>{ const m=d.robuxMethods.find(x=>x.id===inp.dataset.mimg); m.image=url; }); toast('Gambar diperbarui','success'); draw(); }
+    });
+    qsa('[data-mactive]').forEach(btn=> btn.onclick = () => { updateDB(d=>{ const m=d.robuxMethods.find(x=>x.id===btn.dataset.mactive); m.active=!m.active; }); draw(); });
+    qsa('[data-mdel]').forEach(btn=> btn.onclick = () => { updateDB(d=> d.robuxMethods = d.robuxMethods.filter(x=>x.id!==btn.dataset.mdel)); logActivity('Menghapus metode Robux'); toast('Metode dihapus','success'); draw(); });
+    qsa('[data-faddfield]').forEach(btn=> btn.onclick = () => { updateDB(d=>{ const m=d.robuxMethods.find(x=>x.id===btn.dataset.faddfield); m.fields=m.fields||[]; m.fields.push({key:uid('f'),label:'Field Baru',type:'text',placeholder:''}); }); draw(); });
+    qsa('[data-frow] [data-fdel]').forEach(btn=> btn.onclick = (e) => {
+      const card = e.target.closest('[data-method]'); const mid = card.dataset.method;
+      const idx = Number(e.target.closest('[data-frow]').dataset.frow);
+      updateDB(d=>{ const m=d.robuxMethods.find(x=>x.id===mid); m.fields.splice(idx,1); }); draw();
+    });
+    qsa('[data-msave]').forEach(btn=> btn.onclick = () => {
+      const card = mount.querySelector(`[data-method="${btn.dataset.msave}"]`);
+      const name = card.querySelector(`[data-mname="${btn.dataset.msave}"]`).value;
+      const note = card.querySelector(`[data-mnote="${btn.dataset.msave}"]`).value;
+      const rows = qsa('[data-frow]', card);
+      const fields = rows.map(r=>({ key: uid('f'), label: r.querySelector('[data-flabel]').value, type:'text', placeholder: r.querySelector('[data-fplaceholder]').value }));
+      updateDB(d=>{ const m=d.robuxMethods.find(x=>x.id===btn.dataset.msave); m.name=name; m.note=note; m.fields=fields; });
+      logActivity('Memperbarui metode Robux: '+name); toast('Metode disimpan','success'); draw();
+    });
+    mount.querySelector('#addMethod').onclick = () => {
+      updateDB(d=> d.robuxMethods.push({ id:uid('method'), name:'Metode Baru', image: PLACEHOLDER('BARU','2563EB'), active:true, order:d.robuxMethods.length+1, note:'', fields:[] }));
+      draw();
+    };
+  }
+  draw();
+}
+
+function renderHeroForm(mount){
+  const db = getDB();
+  mount.innerHTML = `
+    <h3 class="font-display" style="margin:0 0 16px; font-size:17px;">Hero Section</h3>
+    <div class="card" style="padding:18px; max-width:520px;">
+      <div style="margin-bottom:14px;">
+        <label class="label">Gambar Background</label>
+        <div class="img-upload"><img id="heroPrev" src="${db.hero.image||''}" style="width:80px;height:80px; ${db.hero.image?'':'visibility:hidden;'}"/><input type="file" id="heroImg" accept="image/*"/>
+          ${db.hero.image ? `<button class="btn btn-ghost" id="heroRemove" style="font-size:12px;">Hapus</button>` : ''}
+        </div>
+      </div>
+      <label class="label">Judul</label><input class="input" id="heroTitle" value="${escapeHtml(db.hero.title)}" style="margin-bottom:12px;"/>
+      <label class="label">Subtitle</label><input class="input" id="heroSub" value="${escapeHtml(db.hero.subtitle)}" style="margin-bottom:12px;"/>
+      <label class="label">Teks Tombol</label><input class="input" id="heroBtn" value="${escapeHtml(db.hero.button)}" style="margin-bottom:16px;"/>
+      <button class="btn btn-brand" id="heroSave">Simpan</button>
+    </div>`;
+  let newImg = db.hero.image;
+  mount.querySelector('#heroImg').onchange = async (e) => {
+    if(e.target.files[0]){ newImg = await fileToDataURL(e.target.files[0]); const prev=mount.querySelector('#heroPrev'); prev.src=newImg; prev.style.visibility='visible'; }
+  };
+  const removeBtn = mount.querySelector('#heroRemove');
+  if(removeBtn) removeBtn.onclick = () => { newImg=''; mount.querySelector('#heroPrev').style.visibility='hidden'; };
+  mount.querySelector('#heroSave').onclick = () => {
+    updateDB(d=>{ d.hero.title = mount.querySelector('#heroTitle').value; d.hero.subtitle = mount.querySelector('#heroSub').value; d.hero.button = mount.querySelector('#heroBtn').value; d.hero.image = newImg; });
+    logActivity('Memperbarui Hero Section'); toast('Hero section disimpan','success');
+  };
+}
+
+function renderPopupForm(mount){
+  const db = getDB();
+  mount.innerHTML = `
+    <h3 class="font-display" style="margin:0 0 16px; font-size:17px;">Popup (Gambar Saja, Tanpa Teks)</h3>
+    <div class="card" style="padding:18px; max-width:420px;">
+      <div style="display:flex; align-items:center; gap:10px; margin-bottom:14px;">
+        <span class="label" style="margin:0;">Aktifkan Popup</span>
+        <button class="toggle ${db.popup.active?'on':''}" id="popActive"><span class="dot"></span></button>
+      </div>
+      <div class="img-upload" style="margin-bottom:14px;"><img id="popPrev" src="${db.popup.image||''}" style="width:100px;height:100px;"/><input type="file" id="popImg" accept="image/*"/></div>
+      <label class="label">Link Tujuan saat Gambar Diklik (opsional)</label>
+      <input class="input" id="popLink" value="${escapeHtml(db.popup.link||'')}" style="margin-bottom:16px;" placeholder="contoh: robux.html"/>
+      <button class="btn btn-brand" id="popSave">Simpan</button>
+    </div>`;
+  let active = db.popup.active, newImg = db.popup.image;
+  mount.querySelector('#popActive').onclick = (e) => { active=!active; e.currentTarget.classList.toggle('on',active); };
+  mount.querySelector('#popImg').onchange = async (e) => { if(e.target.files[0]){ newImg = await fileToDataURL(e.target.files[0]); mount.querySelector('#popPrev').src = newImg; } };
+  mount.querySelector('#popSave').onclick = () => {
+    updateDB(d=>{ d.popup = { active, image:newImg, link: mount.querySelector('#popLink').value }; });
+    logActivity('Memperbarui Popup'); toast('Popup disimpan','success');
+  };
+}
+
+function renderKontakForm(mount){
+  const db = getDB();
+  mount.innerHTML = `
+    <h3 class="font-display" style="margin:0 0 16px; font-size:17px;">Kontak</h3>
+    <div class="card" style="padding:18px; max-width:480px; display:flex; flex-direction:column; gap:12px;">
+      <div><label class="label">WhatsApp</label><input class="input" id="kWa" value="${escapeHtml(db.contact.whatsapp)}"/></div>
+      <div><label class="label">Email</label><input class="input" id="kEmail" value="${escapeHtml(db.contact.email)}"/></div>
+      <div><label class="label">Alamat</label><input class="input" id="kAddr" value="${escapeHtml(db.contact.address)}"/></div>
+      <div><label class="label">Instagram</label><input class="input" id="kIg" value="${escapeHtml(db.contact.ig)}"/></div>
+      <div><label class="label">Facebook</label><input class="input" id="kFb" value="${escapeHtml(db.contact.fb)}"/></div>
+      <div><label class="label">TikTok</label><input class="input" id="kTt" value="${escapeHtml(db.contact.tiktok)}"/></div>
+      <button class="btn btn-brand" id="kSave">Simpan</button>
+    </div>`;
+  mount.querySelector('#kSave').onclick = () => {
+    updateDB(d=>{ d.contact = { whatsapp:mount.querySelector('#kWa').value, email:mount.querySelector('#kEmail').value, address:mount.querySelector('#kAddr').value, ig:mount.querySelector('#kIg').value, fb:mount.querySelector('#kFb').value, tiktok:mount.querySelector('#kTt').value }; });
+    logActivity('Memperbarui data Kontak'); toast('Kontak disimpan','success');
+  };
+}
+
+function renderNotifForm(mount){
+  const db = getDB();
+  mount.innerHTML = `
+    <h3 class="font-display" style="margin:0 0 16px; font-size:17px;">Notifikasi & Asisten AI</h3>
+    <div class="card" style="padding:18px; max-width:520px; margin-bottom:16px;">
+      <h4 style="margin:0 0 12px; font-size:14px;">🤖 Live Chat AI — Claude API</h4>
+      <div style="display:flex; flex-direction:column; gap:10px;">
+        <div><label class="label">Anthropic API Key</label><input class="input font-mono" type="password" id="aiKey" value="${escapeHtml(db.ai.apiKey)}" placeholder="sk-ant-..."/></div>
+        <div><label class="label">Model</label>
+          <select class="input" id="aiModel">
+            ${['claude-haiku-4-5-20251001','claude-sonnet-5','claude-opus-4-8'].map(m=>`<option value="${m}" ${db.ai.model===m?'selected':''}>${m}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <p style="font-size:11.5px; color:var(--muted); margin-top:10px;">🛈 Tanpa API Key, chat tetap jalan pakai pencocokan kata kunci FAQ biasa (fallback). Chat AI bisa membaca data FAQ & mencari status pesanan (invoice/username) yang disebut user secara otomatis. ⚠️ Karena dipanggil langsung dari browser tanpa server, API Key ini <b>terlihat oleh siapapun</b> yang membuka source code halaman — untuk produksi sungguhan, sebaiknya panggilan API ini dipindah lewat backend/Cloud Function supaya key tidak terekspos & tidak disalahgunakan orang lain.</p>
+    </div>
+    <div class="card" style="padding:18px; max-width:520px; margin-bottom:16px;">
+      <h4 style="margin:0 0 12px; font-size:14px;">📧 Email — via EmailJS</h4>
+      <div style="display:flex; flex-direction:column; gap:10px;">
+        <div><label class="label">Service ID</label><input class="input font-mono" id="ejsService" value="${escapeHtml(db.notif.emailjsServiceId)}" placeholder="service_xxxxxxx"/></div>
+        <div><label class="label">Template ID</label><input class="input font-mono" id="ejsTemplate" value="${escapeHtml(db.notif.emailjsTemplateId)}" placeholder="template_xxxxxxx"/></div>
+        <div><label class="label">Public Key</label><input class="input font-mono" id="ejsKey" value="${escapeHtml(db.notif.emailjsPublicKey)}" placeholder="public_key_kamu"/></div>
+      </div>
+      <p style="font-size:11.5px; color:var(--muted); margin-top:10px;">🛈 Daftar gratis di emailjs.com → buat Email Service + Template dengan variabel <code>{{to_email}}</code>, <code>{{invoice}}</code>, <code>{{product}}</code>, <code>{{amount}}</code>, <code>{{username}}</code> → salin 3 ID di atas ke sini.</p>
+    </div>
+    <div class="card" style="padding:18px; max-width:520px; margin-bottom:16px;">
+      <h4 style="margin:0 0 12px; font-size:14px;">📱 WhatsApp — via Fonnte</h4>
+      <div><label class="label">Token Device Fonnte</label><input class="input font-mono" id="fonnteToken" value="${escapeHtml(db.notif.fonnteToken)}" placeholder="token dari fonnte.com"/></div>
+      <p style="font-size:11.5px; color:var(--muted); margin-top:10px;">🛈 Daftar & scan QR device WhatsApp di fonnte.com, lalu salin token perangkat ke sini. ⚠️ Karena dipanggil langsung dari browser (tanpa server), siapapun yang membuka kode halaman ini bisa melihat token ini — untuk keamanan produksi sungguhan, sebaiknya panggilan ini dipindah lewat server/Cloud Function.</p>
+    </div>
+    <button class="btn btn-brand" id="notifSave">Simpan</button>`;
+  mount.querySelector('#notifSave').onclick = () => {
+    updateDB(d=>{
+      d.ai = { apiKey: mount.querySelector('#aiKey').value.trim(), model: mount.querySelector('#aiModel').value };
+      d.notif = {
+        emailjsServiceId: mount.querySelector('#ejsService').value.trim(),
+        emailjsTemplateId: mount.querySelector('#ejsTemplate').value.trim(),
+        emailjsPublicKey: mount.querySelector('#ejsKey').value.trim(),
+        fonnteToken: mount.querySelector('#fonnteToken').value.trim(),
+      };
+    });
+    logActivity('Memperbarui pengaturan notifikasi & AI'); toast('Pengaturan disimpan','success');
+  };
+}
+
+function renderPesanan(mount){
+  let searchQuery = '';
+  function draw(){
+    const db = getDB();
+    const customStatuses = db.customStatuses || ['Menunggu Pembayaran','Diproses','Berhasil','Gagal','Refund'];
+    const q = searchQuery.trim().toLowerCase();
+    const filtered = q ? db.orders.filter(o => o.id.toLowerCase().includes(q) || (o.username||'').toLowerCase().includes(q) || (o.product||'').toLowerCase().includes(q)) : db.orders;
+    mount.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; flex-wrap:wrap; gap:10px;">
+        <h3 class="font-display" style="margin:0; font-size:17px;">Kelola Pesanan</h3>
+        <div style="display:flex; gap:8px;"><input class="input" id="newStatus" placeholder="Buat status custom..." style="width:200px;"/><button class="btn btn-ghost" id="addStatus">Tambah</button></div>
+      </div>
+      <div style="margin-bottom:14px; max-width:340px;">
+        <input class="input" id="searchOrder" placeholder="🔍 Cari invoice, username, atau produk..." value="${escapeHtml(searchQuery)}"/>
+      </div>
+      <div style="overflow-x:auto; border:1px solid var(--border); border-radius:12px;">
+        <table class="admin-table">
+          <thead><tr><th>Invoice</th><th>Produk</th><th>User</th><th>Harga</th><th>Nominal Transfer</th><th>Metode</th><th>Status</th><th></th></tr></thead>
+          <tbody>
+            ${filtered.length===0? `<tr><td colspan="8" style="text-align:center; color:var(--muted); padding:24px;">${q ? 'Tidak ada pesanan yang cocok.' : 'Belum ada pesanan'}</td></tr>`:''}
+            ${filtered.map(o=>`
+              <tr><td class="font-mono" style="font-size:11.5px;">${o.id}</td><td>${escapeHtml(o.product)}</td><td>@${escapeHtml(o.username)}</td>
+              <td>${rupiah(o.price)}</td>
+              <td style="color:var(--brand); font-weight:700;">${rupiah(o.payAmount||o.price)}</td>
+              <td>${o.method}</td>
+              <td><select class="input" data-ostatus="${o.id}" style="padding:4px 8px; font-size:12px;">${customStatuses.map(s=>`<option ${o.status===s?'selected':''}>${s}</option>`).join('')}</select></td>
+              <td><button class="btn btn-ghost" data-odel="${o.id}" style="font-size:11.5px; padding:6px 10px; color:#f87171;">Hapus</button></td></tr>`).join('')}
+          </tbody>
+        </table>
+      </div>`;
+    mount.querySelector('#searchOrder').oninput = (e) => { searchQuery = e.target.value; draw(); mount.querySelector('#searchOrder').focus(); mount.querySelector('#searchOrder').selectionStart = mount.querySelector('#searchOrder').value.length; };
+    mount.querySelector('#addStatus').onclick = () => {
+      const v = mount.querySelector('#newStatus').value.trim(); if(!v) return;
+      updateDB(d=>{ d.customStatuses = d.customStatuses || ['Menunggu Pembayaran','Diproses','Berhasil','Gagal','Refund']; d.customStatuses.push(v); });
+      logActivity('Menambah status custom: '+v); draw();
+    };
+    qsa('[data-odel]').forEach(btn=> btn.onclick = () => {
+      updateDB(d=> d.orders = d.orders.filter(x=>x.id!==btn.dataset.odel));
+      logActivity('Menghapus pesanan '+btn.dataset.odel); toast('Pesanan dihapus','success'); draw();
+    });
+    qsa('[data-ostatus]').forEach(sel=> sel.onchange = () => {
+      updateDB(d=>{ const o=d.orders.find(x=>x.id===sel.dataset.ostatus); o.status=sel.value; });
+      logActivity('Mengubah status pesanan '+sel.dataset.ostatus); toast('Status diperbarui','success'); draw();
+    });
+  }
+  draw();
+}
+
+function renderAkun(mount){
+  function draw(){
+    const db = getDB();
+    const me = currentAdmin();
+    mount.innerHTML = `
+      <h3 class="font-display" style="margin:0 0 16px; font-size:17px;">Admin & Role</h3>
+      <div style="overflow-x:auto; border:1px solid var(--border); border-radius:12px; margin-bottom:20px;">
+        <table class="admin-table">
+          <thead><tr><th>Username</th><th>Gmail</th><th>WhatsApp</th><th>Role</th><th></th></tr></thead>
+          <tbody>
+            ${db.admins.map(a=>`<tr><td>${escapeHtml(a.username)}</td><td>${escapeHtml(a.gmail||'-')}</td><td>${escapeHtml(a.whatsapp||'-')}</td>
+              <td><select class="input" data-role="${a.id}" style="padding:4px 8px; font-size:12px;">
+                ${['Super Admin','Admin','Operator'].map(r=>`<option ${a.role===r?'selected':''}>${r}</option>`).join('')}</select></td>
+              <td><button class="btn btn-ghost" data-deladmin="${a.id}" style="color:#f87171; font-size:12px;">Hapus</button></td></tr>`).join('')}
+          </tbody>
+        </table>
+      </div>
+      <h4 style="margin:0 0 10px; font-size:14px;">Tambah Admin Baru</h4>
+      <div class="card" style="padding:16px; max-width:420px; display:flex; flex-direction:column; gap:10px;">
+        <input class="input" id="nUser" placeholder="Username"/>
+        <input class="input" id="nGmail" placeholder="Gmail"/>
+        <input class="input" id="nWa" placeholder="Nomor WhatsApp"/>
+        <input class="input" id="nPass" type="password" placeholder="Password"/>
+        <div id="strengthBar" style="height:5px; border-radius:4px; background:#28344a; overflow:hidden;"><div id="strengthFill" style="height:100%; width:0%; background:#dc2626; transition:.2s;"></div></div>
+        <select class="input" id="nRole"><option>Operator</option><option>Admin</option><option>Super Admin</option></select>
+        <button class="btn btn-brand" id="addAdmin">Tambah</button>
+      </div>`;
+    qsa('[data-role]').forEach(sel=> sel.onchange = () => { updateDB(d=>{ d.admins.find(a=>a.id===sel.dataset.role).role=sel.value; }); toast('Role diperbarui','success'); });
+    qsa('[data-deladmin]').forEach(btn=> btn.onclick = () => {
+      const target = db.admins.find(a=>a.id===btn.dataset.deladmin);
+      if(target.username===me.username){ toast('Tidak bisa menghapus akun sendiri','error'); return; }
+      updateDB(d=> d.admins = d.admins.filter(a=>a.id!==btn.dataset.deladmin)); logActivity('Menghapus admin: '+target.username); toast('Admin dihapus','success'); draw();
+    });
+    const passInput = mount.querySelector('#nPass');
+    passInput.oninput = () => {
+      const pw = passInput.value; let s=0; if(pw.length>=8)s++; if(/[A-Z]/.test(pw))s++; if(/[0-9]/.test(pw))s++; if(/[^A-Za-z0-9]/.test(pw))s++;
+      const colors=['#dc2626','#dc2626','#f59e0b','#3b82f6','#22c55e'];
+      mount.querySelector('#strengthFill').style.width = (s*25)+'%'; mount.querySelector('#strengthFill').style.background = colors[s];
+    };
+    mount.querySelector('#addAdmin').onclick = () => {
+      const username = mount.querySelector('#nUser').value.trim();
+      const gmail = mount.querySelector('#nGmail').value.trim();
+      const wa = mount.querySelector('#nWa').value.trim();
+      const password = mount.querySelector('#nPass').value;
+      const role = mount.querySelector('#nRole').value;
+      if(!username || !password){ toast('Lengkapi username & password','error'); return; }
+      if(getDB().admins.find(a=>a.username===username)){ toast('Username sudah digunakan','error'); return; }
+      updateDB(d=> d.admins.push({ id:uid('admin'), username, password, gmail, whatsapp:wa, role }));
+      logActivity('Menambah admin baru: '+username); toast('Admin ditambahkan','success'); draw();
+    };
+  }
+  draw();
+}
+
+let paymentPollInterval = null;
+let webhookSeenKeys = null; // null = not yet initialized (avoid toast spam on first load)
+
+function renderPayment(mount){
+  async function draw(){
+    const db = getDB();
+    mount.innerHTML = `
+      <h3 class="font-display" style="margin:0 0 16px; font-size:17px;">Payment Gateway — Sociabuzz</h3>
+      <div class="card" style="padding:18px; max-width:640px; margin-bottom:20px;">
+        <h4 style="margin:0 0 14px; font-size:14px;">🔗 Setup Webhook Sociabuzz</h4>
+        <div style="margin-bottom:12px;">
+          <label class="label">Webhook URL <span style="color:var(--muted); font-weight:500;">(tempel di Sociabuzz → Tribe → Edit & Settings → Integrations → Webhook)</span></label>
+          <div style="display:flex; gap:8px;"><input class="input font-mono" id="whUrl" readonly value="${escapeHtml(db.sociabuzz.webhookUrl)}"/><button class="btn btn-ghost" id="copyUrl">Salin</button></div>
+        </div>
+        <div style="margin-bottom:12px;">
+          <label class="label">Link Halaman Dukungan Sociabuzz (Tribe)</label>
+          <input class="input" id="tribeUrl" value="${escapeHtml(db.sociabuzz.tribeUrl||'')}" placeholder="https://sociabuzz.com/namamu"/>
+        </div>
+        <button class="btn btn-brand" id="saveTribe" style="font-size:13px;">Simpan</button>
+        <p style="font-size:11.5px; color:var(--muted); margin-top:12px;">🛈 Sociabuzz bekerja lewat halaman dukungan publik (bukan API generate-QRIS langsung). Saat checkout, pembeli diarahkan ke link di atas dan diminta transfer sesuai <b>nominal unik</b> — begitu webhook masuk dan nominalnya cocok, pesanan <b>otomatis ditandai Berhasil</b> tanpa perlu diklik manual.</p>
+      </div>
+
+      <div class="card" style="padding:18px; max-width:640px; margin-bottom:24px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+          <h4 style="margin:0; font-size:14px;">📥 Log Webhook Masuk <span style="font-weight:500; color:var(--muted); font-size:11.5px;">(auto-refresh tiap 5 detik)</span></h4>
+          <button class="btn btn-ghost" id="refreshWebhook" style="font-size:12px;">Refresh</button>
+        </div>
+        <div id="webhookLog" style="font-size:12.5px; color:var(--muted);">Memuat...</div>
+      </div>
+
+      <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:10px; margin-bottom:20px; max-width:640px;">
+        <div><label class="label">API Key</label><input class="input font-mono" value="sk_live_••••••••3f9a"/></div>
+        <div><label class="label">Merchant ID</label><input class="input font-mono" value="MER-2026-PTU"/></div>
+      </div>
+      <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:10px; max-width:640px;">
+        ${db.paymentMethods.map(p=>`
+          <div class="card" style="padding:12px 16px; display:flex; justify-content:space-between; align-items:center;">
+            <span style="font-weight:700; font-size:13.5px;">${p.name}</span>
+            <button class="toggle ${p.active?'on':''}" data-pm="${p.id}"><span class="dot"></span></button>
+          </div>`).join('')}
+      </div>`;
+    qsa('[data-pm]').forEach(btn=> btn.onclick = () => { updateDB(d=>{ d.paymentMethods.find(p=>p.id===btn.dataset.pm).active ^= true; }); logActivity('Mengubah status metode pembayaran'); draw(); });
+    mount.querySelector('#copyUrl').onclick = () => { navigator.clipboard.writeText(mount.querySelector('#whUrl').value); toast('Webhook URL disalin','success'); };
+    mount.querySelector('#saveTribe').onclick = () => {
+      updateDB(d=> d.sociabuzz.tribeUrl = mount.querySelector('#tribeUrl').value.trim());
+      logActivity('Memperbarui link Tribe Sociabuzz'); toast('Disimpan','success');
+    };
+    mount.querySelector('#refreshWebhook').onclick = drawLog;
+    drawLog();
+
+    if(paymentPollInterval) clearInterval(paymentPollInterval);
+    paymentPollInterval = setInterval(drawLog, 5000);
+
+    async function drawLog(){
+      const logBox = mount.querySelector('#webhookLog');
+      if(!logBox) { clearInterval(paymentPollInterval); return; } // page navigated away
+      const events = await fetchSociabuzzEvents();
+      if(events === null){ logBox.innerHTML = `<span style="color:#f87171;">Gagal memuat (cek koneksi/Rules Firebase).</span>`; return; }
+
+      // detect brand-new events for a short toast notification
+      const currentKeys = new Set(events.map(e=>e.key));
+      if(webhookSeenKeys === null){ webhookSeenKeys = currentKeys; }
+      else {
+        const freshKeys = events.filter(e=>!webhookSeenKeys.has(e.key));
+        if(freshKeys.length){ toast('📥 ' + freshKeys.length + ' webhook baru masuk dari Sociabuzz','success'); }
+        webhookSeenKeys = currentKeys;
+      }
+
+      // auto-match + auto-mark paid, then clean up processed events
+      let dbNow = getDB();
+      const pendingOrders = dbNow.orders.filter(o=>o.status!=='Berhasil' && o.status!=='Gagal');
+      const remainingEvents = [];
+      for(const ev of events){
+        const code = extractInvoiceCode(ev.raw);
+        const amounts = extractAmounts(ev.raw);
+        let order = code ? dbNow.orders.find(o=>o.id===code) : null;
+        let matchedBy = order ? 'kode invoice' : null;
+        if(!order){ order = pendingOrders.find(o=> o.payAmount && amounts.includes(o.payAmount)); if(order) matchedBy='nominal unik'; }
+        if(order && order.status!=='Berhasil'){
+          updateDB(d=>{ const o = d.orders.find(x=>x.id===order.id); if(o) o.status='Berhasil'; });
+          logActivity(`Pesanan ${order.id} otomatis ditandai Berhasil via webhook Sociabuzz (cocok ${matchedBy})`);
+          toast(`✅ Pesanan ${order.id} otomatis lunas (${matchedBy})`,'success');
+          deleteFirebaseWebhookEvent(ev.key); // event sudah diproses, bersihkan dari log
+          dbNow = getDB();
+        } else if(!order){
+          remainingEvents.push(ev); // belum cocok — biarkan tampil untuk investigasi manual
+        }
+        // event yang cocok tapi order-nya sudah 'Berhasil' sebelumnya juga dianggap selesai & tidak ditampilkan lagi
+      }
+
+      if(remainingEvents.length === 0){
+        logBox.innerHTML = `<span style="color:#4ade80;">✓ Semua webhook sudah cocok & diproses otomatis. Tidak ada yang perlu ditinjau.</span>`;
+        return;
+      }
+      logBox.innerHTML = remainingEvents.slice(0,8).map(ev=>`
+        <div class="card" style="padding:10px 14px; margin-bottom:8px;">
+          <div style="font-family:'JetBrains Mono',monospace; font-size:11px; color:var(--text); white-space:pre-wrap;">${escapeHtml(JSON.stringify(ev.raw))}</div>
+          <div style="margin-top:8px; font-size:12px; color:#f87171;">Belum cocok dengan pesanan manapun (kode maupun nominal unik) — cek manual di menu Kelola Pesanan.</div>
+        </div>`).join('') + (remainingEvents.length>8 ? `<p style="font-size:11.5px;">+${remainingEvents.length-8} lainnya belum cocok.</p>` : '');
+    }
+  }
+  draw();
+}
+
+function renderSettings(mount){
+  const db = getDB();
+  mount.innerHTML = `
+    <h3 class="font-display" style="margin:0 0 16px; font-size:17px;">Pengaturan Website</h3>
+    <div class="card" style="padding:18px; max-width:480px; display:flex; flex-direction:column; gap:12px;">
+      <div>
+        <label class="label">Logo</label>
+        <div class="img-upload"><img id="logoPrev" src="${db.settings.logoImage||''}" style="width:56px;height:56px; ${db.settings.logoImage?'':'visibility:hidden;'}"/><input type="file" id="logoImg" accept="image/*"/>
+          ${db.settings.logoImage ? `<button class="btn btn-ghost" id="logoRemove" style="font-size:12px;">Hapus Logo</button>` : ''}
+        </div>
+        <p style="font-size:11px; color:var(--muted); margin-top:6px;">Kalau tidak upload gambar, logo akan tampil sebagai huruf "P" default.</p>
+      </div>
+      <div><label class="label">Nama / Logo Text</label><input class="input" id="sLogo" value="${escapeHtml(db.settings.logo)}"/></div>
+      <div><label class="label">Footer Text</label><textarea class="input" id="sFooter" rows="3">${escapeHtml(db.settings.footerText)}</textarea></div>
+      <button class="btn btn-brand" id="sSave">Simpan</button>
+    </div>`;
+  let newLogo = db.settings.logoImage;
+  mount.querySelector('#logoImg').onchange = async (e) => {
+    if(e.target.files[0]){
+      newLogo = await fileToDataURL(e.target.files[0]);
+      const prev = mount.querySelector('#logoPrev'); prev.src = newLogo; prev.style.visibility = 'visible';
+    }
+  };
+  const removeBtn = mount.querySelector('#logoRemove');
+  if(removeBtn) removeBtn.onclick = () => { newLogo = ''; mount.querySelector('#logoPrev').style.visibility='hidden'; };
+  mount.querySelector('#sSave').onclick = () => {
+    updateDB(d=>{ d.settings.logo = mount.querySelector('#sLogo').value; d.settings.footerText = mount.querySelector('#sFooter').value; d.settings.logoImage = newLogo; });
+    logActivity('Memperbarui pengaturan website'); toast('Pengaturan disimpan','success');
+  };
+}
+
+function renderLog(mount){
+  const db = getDB();
+  mount.innerHTML = `
+    <h3 class="font-display" style="margin:0 0 16px; font-size:17px;">Activity Log</h3>
+    <div style="display:flex; flex-direction:column; gap:8px; max-height:520px; overflow-y:auto;">
+      ${db.activityLog.length===0 ? `<p style="color:var(--muted);">Belum ada aktivitas.</p>` : ''}
+      ${db.activityLog.map(l=>`<div class="card" style="padding:10px 14px; display:flex; justify-content:space-between; font-size:13px;"><span>${escapeHtml(l.msg)}</span><span style="color:var(--muted); font-size:11.5px;">${l.time}</span></div>`).join('')}
+    </div>`;
+}
+
+/* boot */
+(async function(){
+  await syncFromFirebase();
+  const db0 = getDB();
+  if(db0.session.admin){ renderShell(); } else { renderGate(); }
+})();
+</script>
+</body>
+</html>

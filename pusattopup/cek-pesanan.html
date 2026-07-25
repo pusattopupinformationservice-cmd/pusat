@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+<meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Cek Pesanan — PusatTopUp</title>
+<link rel="stylesheet" href="assets/app.css"/>
+</head>
+<body>
+<main id="main"></main>
+<script src="assets/store.js"></script>
+<script src="assets/ui.js"></script>
+<script>
+(async function(){
+await syncFromFirebase();
+bootstrapPage('cek-pesanan.html');
+const db = getDB();
+
+document.getElementById('main').innerHTML = `
+  <div class="wrap" style="max-width:640px; padding:44px 20px 60px;">
+    <h2 class="font-display" style="text-align:center; font-size:26px; margin-bottom:6px;">Cek Pesanan</h2>
+    <p class="sub">Masukkan nomor invoice atau username Roblox kamu untuk melihat status pesanan.</p>
+    <div style="display:flex; gap:8px; margin-bottom:24px;">
+      <input class="input" id="searchInput" placeholder="Contoh: INV-ABC1234 atau builderman"/>
+      <button class="btn btn-brand" id="searchBtn">Cek</button>
+    </div>
+    <div id="results"></div>
+  </div>`;
+
+function statusColor(s){
+  return ({
+    'Menunggu Pembayaran':'style="background:#3a2c0a; color:var(--amber);"',
+    'Diproses':'style="background:#152238; color:#8FB4FF;"',
+    'Berhasil':'style="background:#0f3324; color:#4ade80;"',
+    'Gagal':'style="background:#3a1414; color:#ff9c9c;"',
+    'Refund':'style="background:#22293a; color:#9aa5b8;"',
+  }[s] || 'style="background:#2a2035; color:#c9a7ff;"');
+}
+
+function doSearch(){
+  const q = document.getElementById('searchInput').value.trim().toLowerCase();
+  const box = document.getElementById('results');
+  if(!q){ box.innerHTML = `<p style="color:var(--muted); text-align:center;">Masukkan invoice atau username dulu ya.</p>`; return; }
+  const dbNow = getDB();
+  const found = dbNow.orders.filter(o => o.id.toLowerCase().includes(q) || (o.username||'').toLowerCase()===q || (o.username||'').toLowerCase().includes(q));
+  if(found.length===0){ box.innerHTML = `<p style="color:var(--muted); text-align:center;">Pesanan tidak ditemukan. Cek kembali invoice/username kamu.</p>`; return; }
+  box.innerHTML = found.map(o => `
+    <div class="card" style="padding:16px; margin-bottom:12px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:6px;">
+        <span class="font-mono" style="font-size:12px; color:var(--muted);">${o.id}</span>
+        <span class="badge" ${statusColor(o.status)}>${o.status}</span>
+      </div>
+      <div style="font-weight:700; margin-bottom:4px;">${o.product}</div>
+      <div style="font-size:12.5px; color:var(--muted); margin-bottom:10px;">@${o.username} · ${o.date}</div>
+      <div style="display:flex; justify-content:space-between; font-size:13px;">
+        <span style="color:var(--muted);">Nominal Transfer</span><span style="font-weight:700; color:var(--brand);">${rupiah(o.payAmount||o.price)}</span>
+      </div>
+    </div>`).join('');
+}
+document.getElementById('searchBtn').onclick = doSearch;
+document.getElementById('searchInput').addEventListener('keydown', e=>{ if(e.key==='Enter') doSearch(); });
+
+renderFooter();
+})();
+</script>
+</body>
+</html>

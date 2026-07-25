@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+<meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Pilih Nominal Robux — PusatTopUp</title>
+<link rel="stylesheet" href="assets/app.css"/>
+</head>
+<body>
+<main id="main"></main>
+<script src="assets/store.js"></script>
+<script src="assets/ui.js"></script>
+<script>
+(async function(){
+await syncFromFirebase();
+bootstrapPage('robux.html');
+const db = getDB();
+const methodId = params().get('method');
+const method = db.robuxMethods.find(m=>m.id===methodId);
+if(!method){
+  document.getElementById('main').innerHTML = `<div class="wrap" style="padding:60px 0; text-align:center;"><p>Metode tidak ditemukan.</p><a href="robux.html" class="btn btn-brand">Kembali</a></div>`;
+} else {
+  const products = db.robux.filter(p=>p.active).sort((a,b)=>a.order-b.order);
+  renderOptionsGrid({
+    backHref: 'robux.html',
+    headerImage: method.image,
+    headerTitle: method.name,
+    note: method.note,
+    products,
+    hrefBuilder: (id) => `product.html?src=robux&id=${id}&method=${method.id}`,
+  });
+}
+renderFooter();
+})();
+</script>
+</body>
+</html>

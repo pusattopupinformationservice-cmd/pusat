@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+<meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>FAQ — PusatTopUp</title>
+<link rel="stylesheet" href="assets/app.css"/>
+</head>
+<body>
+<main id="main"></main>
+<script src="assets/store.js"></script>
+<script src="assets/ui.js"></script>
+<script>
+(async function(){
+await syncFromFirebase();
+bootstrapPage('faq.html');
+const db = getDB();
+document.getElementById('main').innerHTML = `
+  <div class="wrap" style="max-width:720px; padding:44px 20px 60px;">
+    <h2 class="font-display" style="text-align:center; font-size:26px; margin-bottom:6px;">Pertanyaan Umum</h2>
+    <p class="sub">Semua yang perlu kamu tahu sebelum top up.</p>
+    <div>
+      ${db.faqs.map(f=>`
+        <div class="faq-item">
+          <div class="faq-q">${escapeHtml(f.q)} <span>+</span></div>
+          <div class="faq-a">${escapeHtml(f.a)}</div>
+        </div>`).join('')}
+      ${db.faqs.length===0 ? `<p style="color:var(--muted); text-align:center;">Belum ada FAQ.</p>` : ''}
+    </div>
+  </div>`;
+qsa('.faq-item').forEach(item=> item.querySelector('.faq-q').onclick = () => item.classList.toggle('open'));
+renderFooter();
+})();
+</script>
+</body>
+</html>

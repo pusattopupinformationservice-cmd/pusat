@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+<meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>PusatTopUp — Top Up Robux Termurah & Tercepat</title>
+<link rel="stylesheet" href="assets/app.css"/>
+</head>
+<body>
+<main id="main"></main>
+
+<script src="assets/store.js"></script>
+<script src="assets/ui.js"></script>
+<script>
+(async function(){
+await syncFromFirebase();
+bootstrapPage('index.html');
+const db = getDB();
+
+function renderHome(){
+  const activeCats = db.categories.filter(c=>c.active).sort((a,b)=>a.order-b.order);
+  document.getElementById('main').innerHTML = `
+    <section class="hero" style="${db.hero.image ? `background-image:linear-gradient(120deg, rgba(37,99,235,.88), rgba(5,7,12,.92)), url('${db.hero.image}'); background-size:cover; background-position:center;` : ''}">
+      <div class="wrap hero-inner">
+        <span class="hero-eyebrow">⚡ Proses Otomatis 24 Jam</span>
+        <h1>${escapeHtml(db.hero.title)}</h1>
+        <p>${escapeHtml(db.hero.subtitle)}</p>
+        <a href="robux.html" class="btn btn-brand">${escapeHtml(db.hero.button)}</a>
+      </div>
+    </section>
+
+    <div class="wrap">
+      <div class="cat-grid">
+        ${activeCats.map(c=>`
+          <a href="${c.link}" class="cat-card">
+            <img src="${c.image}" alt="${escapeHtml(c.name)}"/>
+            <div class="cat-name">${escapeHtml(c.name)}</div>
+          </a>`).join('')}
+      </div>
+    </div>
+
+    <section class="section">
+      <div class="wrap">
+        <h2>Kenapa Pilih ${escapeHtml(db.settings.logo)}?</h2>
+        <p class="sub">Cepat, aman, dan harga paling transparan untuk semua kebutuhan Roblox kamu.</p>
+        <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:16px;">
+          <div class="card" style="padding:20px;"><div style="font-size:26px; margin-bottom:8px;">⚡</div><div style="font-weight:700; margin-bottom:4px;">Proses Cepat</div><div style="color:var(--muted); font-size:13px;">Robux otomatis masuk 1-10 menit.</div></div>
+          <div class="card" style="padding:20px;"><div style="font-size:26px; margin-bottom:8px;">🔒</div><div style="font-weight:700; margin-bottom:4px;">Aman Terpercaya</div><div style="color:var(--muted); font-size:13px;">Tidak pernah meminta password Roblox kamu.</div></div>
+          <div class="card" style="padding:20px;"><div style="font-size:26px; margin-bottom:8px;">💳</div><div style="font-weight:700; margin-bottom:4px;">Banyak Metode Bayar</div><div style="color:var(--muted); font-size:13px;">QRIS, e-wallet, hingga transfer bank.</div></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" style="padding-top:0;">
+      <div class="wrap">
+        <h2>Apa Kata Mereka</h2>
+        <p class="sub">Ribuan gamer sudah top up di sini.</p>
+        <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:16px;">
+          ${db.testimonials.map(t=>`
+            <div class="card" style="padding:18px;">
+              <div style="color:var(--amber); margin-bottom:8px;">${'★'.repeat(t.rating)}${'☆'.repeat(5-t.rating)}</div>
+              <p style="color:var(--muted); font-size:13.5px; margin:0 0 10px;">"${escapeHtml(t.text)}"</p>
+              <div style="font-weight:700; font-size:13px;">${escapeHtml(t.name)}</div>
+            </div>`).join('')}
+        </div>
+      </div>
+    </section>
+  `;
+}
+renderHome();
+renderFooter();
+})();
+</script>
+</body>
+</html>

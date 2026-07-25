@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+<meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Pilih Item — PusatTopUp</title>
+<link rel="stylesheet" href="assets/app.css"/>
+</head>
+<body>
+<main id="main"></main>
+<script src="assets/store.js"></script>
+<script src="assets/ui.js"></script>
+<script>
+(async function(){
+await syncFromFirebase();
+bootstrapPage('item.html');
+const db = getDB();
+const gameId = params().get('game');
+const game = db.itemGames.find(g=>g.id===gameId);
+if(!game){
+  document.getElementById('main').innerHTML = `<div class="wrap" style="padding:60px 0; text-align:center;"><p>Game tidak ditemukan.</p><a href="item.html" class="btn btn-brand">Kembali</a></div>`;
+} else {
+  const products = db.item.filter(p=>p.active && p.gameId===gameId).sort((a,b)=>a.order-b.order);
+  renderOptionsGrid({
+    backHref: 'item.html',
+    headerImage: game.image,
+    headerTitle: game.name,
+    note: '',
+    products,
+    hrefBuilder: (id) => `product.html?src=item&id=${id}`,
+  });
+}
+renderFooter();
+})();
+</script>
+</body>
+</html>

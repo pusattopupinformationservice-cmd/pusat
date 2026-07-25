@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+<meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Detail Produk — PusatTopUp</title>
+<link rel="stylesheet" href="assets/app.css"/>
+<script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@3/dist/email.min.js"></script>
+</head>
+<body>
+<main id="main"></main>
+<script src="assets/store.js"></script>
+<script src="assets/ui.js"></script>
+<script>
+(async function(){
+await syncFromFirebase();
+bootstrapPage(null);
+const db = getDB();
+const p = params();
+const src = p.get('src'); // robux | gamepass | item
+const id = p.get('id');
+const methodId = p.get('method'); // only for robux
+
+const collection = src==='robux' ? db.robux : src==='gamepass' ? db.gamepass : db.item;
+const product = collection.find(x=>x.id===id);
+const method = src==='robux' ? db.robuxMethods.find(m=>m.id===methodId) : null;
+const game = src==='gamepass' ? db.gamepassGames.find(g=>g.id===(product&&product.gameId)) : src==='item' ? db.itemGames.find(g=>g.id===(product&&product.gameId)) : null;
+const backHref = src==='robux' ? `robux-options.html?method=${methodId}` : src==='gamepass' ? `gamepass-options.html?game=${product&&product.gameId}` : `item-options.html?game=${product&&product.gameId}`;
+const categoryLabel = src==='robux' ? 'ROBUX' : src==='gamepass' ? 'GAMEPASS' : 'ITEM';
+
+if(!product){
+  document.getElementById('main').innerHTML = `<div class="wrap" style="padding:60px 0; text-align:center;"><p>Produk tidak ditemukan.</p><a href="index.html" class="btn btn-brand">Kembali ke Beranda</a></div>`;
+} else {
+  let qty = 1;
+
+  function render(){
+    document.getElementById('main').innerHTML = `
+      <div class="wrap" style="padding:32px 0 60px;">
+        <a href="${backHref}" class="pd-back">← Kembali</a>
+        <div class="pd-grid">
+          <div>
+            <div class="pd-top">
+              <img class="pd-img" src="${product.image}" alt="${escapeHtml(product.name)}"/>
+              <div>
+                <span class="badge badge-brand">${categoryLabel}</span>
+                <div class="pd-title">${escapeHtml(product.name)}</div>
+                ${game ? `<div class="pd-game">${escapeHtml(game.name)}</div>` : ''}
+                <div class="pd-price">${rupiah(product.price)}</div>
+              </div>
+            </div>
+            <hr class="pd-divider"/>
+            <details class="pd-collapse" open><summary>Panduan Pembelian</summary><div class="content">${escapeHtml(product.panduan||'-')}</div></details>
+            <details class="pd-collapse"><summary>Deskripsi Produk</summary><div class="content">${escapeHtml(product.description||'-')}</div></details>
+          </div>
+
+          <div class="card pd-side">
+            <h4>Rincian Biaya</h4>
+            ${ method ? renderMethodForm(method) : '' }
+            <div class="pd-row"><span class="lab">Jumlah (Sisa 99999999)</span>
+              <div class="qty-stepper"><button id="qtyMinus">−</button><input id="qtyVal" value="1" readonly/><button id="qtyPlus">+</button></div>
+            </div>
+            <div class="pd-row"><span class="lab">Harga</span><span id="rowPrice">${rupiah(product.price)}</span></div>
+            <div class="pd-row" style="border-bottom:none;"><span class="lab pd-total">Total</span><span class="pd-total" id="rowTotal">${rupiah(product.price)}</span></div>
+            <div class="pd-actions">
+              <button class="btn btn-ghost" style="width:44px; padding:10px;">🔖</button>
+              ${product.purchaseLink ? `<a href="${product.purchaseLink}" target="_blank" class="btn btn-brand" style="flex:1;">Beli Langsung di Roblox</a>` : `<button class="btn btn-brand" style="flex:1;" id="buyBtn">Beli Sekarang</button>`}
+            </div>
+            ${product.purchaseLink ? `<p style="font-size:11px; color:var(--muted); margin-top:8px;">🛈 Produk ini dibeli langsung di Roblox — Robux/item terkirim otomatis instan oleh sistem Roblox sendiri.</p>` : ''}
+          </div>
+        </div>
+      </div>`;
+    wire();
+  }
+
+  function renderMethodForm(m){
+    if(!m.fields || m.fields.length===0){
+      return `<div class="pd-form"><div style="font-size:12.5px; color:var(--muted);">🛈 ${escapeHtml(m.note||'')}</div>
+        <button class="btn btn-ghost" id="oauthBtn" style="justify-content:center;">🔗 Hubungkan Akun Roblox</button></div>`;
+    }
+    return `<div class="pd-form">
+      <div style="font-size:12.5px; color:var(--muted); margin-bottom:2px;">🛈 ${escapeHtml(m.note||'')}</div>
+      ${m.fields.map(f=>`<div><label class="label">${escapeHtml(f.label)}</label><input class="input" data-mf="${f.key}" placeholder="${escapeHtml(f.placeholder||'')}"/></div>`).join('')}
+    </div>`;
+  }
+
+  function wire(){
+    document.querySelectorAll('.pd-collapse').forEach(d=>{});
+    const minus = document.getElementById('qtyMinus'), plus = document.getElementById('qtyPlus'), val = document.getElementById('qtyVal');
+    if(minus){
+      minus.onclick = () => { qty = Math.max(1, qty-1); update(); };
+      plus.onclick = () => { qty = qty+1; update(); };
+    }
+    function update(){
+      val.value = qty;
+      document.getElementById('rowPrice').textContent = rupiah(product.price*qty);
+      document.getElementById('rowTotal').textContent = rupiah(product.price*qty);
+    }
+    const oauthBtn = document.getElementById('oauthBtn');
+    let oauthConnected = false;
+    if(oauthBtn) oauthBtn.onclick = () => { oauthConnected = true; oauthBtn.textContent = '✅ Akun Roblox Terhubung'; oauthBtn.disabled = true; toast('Akun Roblox terhubung (simulasi OAuth)','success'); };
+
+    const buyBtn = document.getElementById('buyBtn');
+    if(buyBtn) buyBtn.onclick = () => {
+      let methodFields = null;
+      if(method){
+        if(method.fields && method.fields.length){
+          methodFields = method.fields;
+          let ok = true;
+          methodFields.forEach(f=>{ const inp = document.querySelector(`[data-mf="${f.key}"]`); if(!inp.value.trim()) ok=false; });
+          if(!ok){ toast('Lengkapi data top up terlebih dahulu','error'); return; }
+          methodFields = methodFields.map(f=>({...f, value: document.querySelector(`[data-mf="${f.key}"]`).value}));
+        } else {
+          if(!oauthConnected){ toast('Hubungkan akun Roblox terlebih dahulu','error'); return; }
+          methodFields = [{ key:'account', label:'Akun Roblox', value:'Terhubung via OAuth' }];
+        }
+      }
+      startCheckout({ product: { ...product, price: product.price }, methodFields, methodId: method ? method.name : null });
+    };
+  }
+
+  render();
+}
+renderFooter();
+})();
+</script>
+</body>
+</html>
